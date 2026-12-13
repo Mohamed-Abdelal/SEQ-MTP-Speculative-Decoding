@@ -12,20 +12,55 @@ import torch
 import torch.nn.functional as F
 
 
+def compute_chain_valid_mask(
+    attention_mask: torch.Tensor,
+    offset: int,
+) -> torch.Tensor:
+    """Compute cumulative causal chain valid mask ``v_{b,t}^{(i)} = prod_{j=0}^{i} m_{b,t+j}``.
+
+    For sequential MTP (``Seq-MTP``), predicting ``x_{t+i}`` from ``t`` requires every
+    intermediate conditioning token ``x_{t+1}, ..., x_{t+i-1}`` as well as source ``x_t``
+    and target ``x_{t+i}`` to be non-padded.
+
+    Args:
+        attention_mask: Binary mask of shape ``[B, L]`` (1=valid, 0=pad).
+        offset: Positive integer prediction offset ``i >= 1``.
+
+    Returns:
+        Boolean tensor of shape ``[B, L - offset]``.
+    """
+    if offset < 1:
+        raise ValueError(f"offset must be >= 1, got {offset}")
+    seq_len = attention_mask.size(1)
+    valid_len = seq_len - offset
+    if valid_len <= 0:
+        return torch.zeros((attention_mask.size(0), 0), dtype=torch.bool, device=attention_mask.device)
+
+    valid_mask = attention_mask[:, :valid_len].bool()
+    for j in range(1, offset + 1):
+        valid_mask = valid_mask & attention_mask[:, j : j + valid_len].bool()
+    return valid_mask
+
+
 def compute_shifted_masked_ce(
     logits: torch.Tensor,
     input_ids: torch.Tensor,
     offset: int,
     attention_mask: torch.Tensor | None = None,
+    require_contiguous_valid: bool = False,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """Compute exact masked cross-entropy for predicting token ``t + offset`` from ``t``.
 
     For a sequence of length ``L`` and future offset ``i >= 1``:
       - Logit slice:  ``logits[:, : L - i, :]``  (source positions ``t = 0 .. L - 1 - i``)
       - Target slice: ``input_ids[:, i :]``      (target positions ``t + i = i .. L - 1``)
-      - Valid mask:   ``v_{b,t}^{(i)} = m_{b,t} * m_{b,t+i}``
-        so BOTH padding sources and padding targets (as well as tail positions
-        ``t + i >= L``) are strictly excluded via ``ignore_index = -100`` and
+      - Valid mask:
+          * When ``require_contiguous_valid=False`` (Standard MTP / Base NTP):
+            ``v_{b,t}^{(i)} = m_{b,t} * m_{b,t+i}``
+          * When ``require_contiguous_valid=True`` (Seq-MTP):
+            ``v_{b,t}^{(i)} = prod_{j=0}^{i} m_{b,t+j}``
+        so BOTH padding sources/intermediates/targets and tail positions
+        ``t + i >= L`` are strictly excluded via ``ignore_index = -100`` and
         contribute exact zero loss and zero gradient.
 
     Args:
@@ -33,6 +68,7 @@ def compute_shifted_masked_ce(
         input_ids: Integer token IDs of shape ``[B, L]``.
         offset: Positive integer prediction offset ``i >= 1`` (``1`` for standard NTP).
         attention_mask: Optional binary mask of shape ``[B, L]`` (``1`` valid, ``0`` pad).
+        require_contiguous_valid: If True, requires all tokens ``t .. t + offset`` to be valid.
 
     Returns:
         Tuple ``(mean_loss, num_valid_tokens)`` where ``mean_loss`` is a scalar float32
@@ -52,9 +88,12 @@ def compute_shifted_masked_ce(
     shift_targets = input_ids[:, offset:]
 
     if attention_mask is not None:
-        src_mask = attention_mask[:, :valid_len].bool()
-        tgt_mask = attention_mask[:, offset:].bool()
-        valid_mask = src_mask & tgt_mask
+        if require_contiguous_valid:
+            valid_mask = compute_chain_valid_mask(attention_mask, offset=offset)
+        else:
+            src_mask = attention_mask[:, :valid_len].bool()
+            tgt_mask = attention_mask[:, offset:].bool()
+            valid_mask = src_mask & tgt_mask
     else:
         valid_mask = torch.ones_like(shift_targets, dtype=torch.bool)
 

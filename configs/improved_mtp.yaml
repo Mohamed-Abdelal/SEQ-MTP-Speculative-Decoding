@@ -1,0 +1,52 @@
+# Phase 2 — Causal Sequential Multi-Token Prediction (Seq-MTP, k = 4, mode = "full")
+# Strictly matched to configs/base_ntp.yaml and configs/std_mtp.yaml on dataset splits,
+# tokenizer, seq_len, step budget (800 steps = 6,553,600 tokens), optimizer, LR schedule, and precision.
+
+experiment:
+  name: "seq_mtp"
+  phase: "phase2"
+  seed: 42
+  output_dir: "results/phase2/seq_mtp_seed42"
+  checkpoint_dir: "checkpoints/phase2/seq_mtp_seed42"
+
+model:
+  type: "seq_mtp"
+  mode: "full"
+  pretrained_name: "HuggingFaceTB/SmolLM2-135M"
+  local_model_dir: "data/pretrained/SmolLM2-135M"
+  tie_word_embeddings: true
+  num_heads: 4
+  loss_weights: [1.0, 0.5, 0.25, 0.125]
+  normalize_weights: true
+  checkpoint_head_loss: true
+
+data:
+  dataset_repo: "Salesforce/wikitext"
+  dataset_config: "wikitext-103-raw-v1"
+  cache_dir: "data/wikitext103_smollm2"
+  manifest_path: "results/data_manifest.json"
+  seq_len: 512
+  split_seed: 42
+  max_train_blocks: 32000
+  num_workers: 0
+
+training:
+  # Effective batch size = micro_batch_size (4) * grad_accum_steps (4) = 16 sequences = 8,192 tokens/step
+  micro_batch_size: 4
+  eval_batch_size: 4
+  grad_accum_steps: 4
+  # Locked compute budget matching Phase 1: 800 steps x 8,192 tokens = 6,553,600 tokens
+  max_steps: 800
+  warmup_steps: 50
+  backbone_lr: 5.0e-5
+  head_lr: 2.0e-4
+  min_lr_ratio: 0.1
+  weight_decay: 0.01
+  betas: [0.9, 0.95]
+  max_grad_norm: 1.0
+  eval_every_steps: 100
+  log_every_steps: 25
+  precision: "auto" # auto -> bf16 on RTX 5070 / Ampere+, fp16 + GradScaler on T4
+  gradient_checkpointing: false
+  require_cuda: true
+  save_checkpoints: true

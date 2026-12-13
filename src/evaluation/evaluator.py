@@ -20,7 +20,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
-from src.models.losses import compute_shifted_masked_ce
+from src.models.losses import compute_chain_valid_mask, compute_shifted_masked_ce
 
 
 @torch.no_grad()
@@ -73,15 +73,24 @@ def evaluate_model(
         input_ids = batch["input_ids"].to(device, non_blocking=True)
         attention_mask = batch["attention_mask"].to(device, non_blocking=True)
 
-        if include_all_heads and num_heads > 1 and hasattr(model, "aux_heads"):
-            # Memory-safe sequential per-head evaluation (exact loss + Top-1 acc for every head).
+        if include_all_heads and num_heads > 1 and (hasattr(model, "aux_heads") or hasattr(model, "step_head")):
+            # Memory-safe sequential per-head evaluation (strictly free-running for Seq-MTP!).
+            is_seq_mtp = hasattr(model, "step_head")
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
                 hidden_states = model.get_backbone_hidden(input_ids=input_ids, attention_mask=attention_mask)
 
             seq_len = input_ids.size(1)
+            h_prev = hidden_states
+            prev_preds: torch.Tensor | None = None
             for offset in range(1, num_heads + 1):
                 with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
-                    h_i = hidden_states if offset == 1 else model.aux_heads[offset - 2](hidden_states)
+                    if offset == 1:
+                        h_i = hidden_states
+                    elif is_seq_mtp:
+                        assert prev_preds is not None
+                        h_i = model.step_head(h_prev, prev_preds, offset=offset)
+                    else:
+                        h_i = model.aux_heads[offset - 2](hidden_states)
                     logits_i = model.model.lm_head(h_i)
 
                 h_loss, h_valid = compute_shifted_masked_ce(
@@ -89,10 +98,15 @@ def evaluate_model(
                     input_ids=input_ids,
                     offset=offset,
                     attention_mask=attention_mask,
+                    require_contiguous_valid=is_seq_mtp,
                 )
                 valid_len = seq_len - offset
-                valid_mask = (attention_mask[:, :valid_len].bool()) & (attention_mask[:, offset:].bool())
-                preds = logits_i[:, :valid_len, :].argmax(dim=-1)
+                if is_seq_mtp:
+                    valid_mask = compute_chain_valid_mask(attention_mask, offset=offset)
+                else:
+                    valid_mask = (attention_mask[:, :valid_len].bool()) & (attention_mask[:, offset:].bool())
+                preds_full = logits_i.argmax(dim=-1)
+                preds = preds_full[:, :valid_len]
                 targets = input_ids[:, offset:]
                 correct = int(((preds == targets) & valid_mask).sum().item())
                 n_valid = int(h_valid.item())
@@ -105,6 +119,9 @@ def evaluate_model(
                     total_head1_nll += float(h_loss.item()) * n_valid
                     total_head1_correct += correct
                     total_head1_tokens += n_valid
+                if is_seq_mtp:
+                    h_prev = h_i
+                    prev_preds = preds_full
                 del logits_i
         else:
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
