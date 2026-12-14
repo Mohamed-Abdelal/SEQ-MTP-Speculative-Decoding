@@ -72,6 +72,7 @@ def evaluate_free_running_mtp(
     fr_token_counts: Dict[int, int] = {i: 0 for i in range(1, num_heads + 1)}
 
     tf_diag_nll_sums: Dict[int, float] = {}
+    tf_diag_correct_counts: Dict[int, int] = {}
     tf_diag_token_counts: Dict[int, int] = {}
 
     if device.type == "cuda":
@@ -138,9 +139,10 @@ def evaluate_free_running_mtp(
                 prev_preds = preds_full
             del logits_i
 
-        # ---- Optional Teacher-Forced Loss Diagnostic (Seq-MTP Training Diagnostic ONLY) ----
+        # ---- Optional Teacher-Forced Loss & Top-1 Diagnostic (Seq-MTP Training Diagnostic ONLY) ----
         if include_teacher_forced_diag and is_seq_mtp:
             tf_diag_nll_sums[1] = fr_nll_sums[1]
+            tf_diag_correct_counts[1] = fr_correct_counts[1]
             tf_diag_token_counts[1] = fr_token_counts[1]
             h_tf_prev = hidden_states
             for offset in range(2, num_heads + 1):
@@ -160,8 +162,13 @@ def evaluate_free_running_mtp(
                     attention_mask=attention_mask,
                     require_contiguous_valid=True,
                 )
+                tf_mask = compute_chain_valid_mask(attention_mask, offset=offset)
+                tf_preds = logits_tf[:, :valid_len, :].argmax(dim=-1)
+                tf_targets = input_ids[:, offset:]
+                tf_correct = int(((tf_preds == tf_targets) & tf_mask).sum().item())
                 n_tf = int(tf_valid.item())
                 tf_diag_nll_sums[offset] = tf_diag_nll_sums.get(offset, 0.0) + float(tf_loss.item()) * n_tf
+                tf_diag_correct_counts[offset] = tf_diag_correct_counts.get(offset, 0) + tf_correct
                 tf_diag_token_counts[offset] = tf_diag_token_counts.get(offset, 0) + n_tf
                 h_tf_prev = h_tf_i
                 del logits_tf
@@ -218,6 +225,20 @@ def evaluate_free_running_mtp(
             f"head_{h}": round(tf_diag_nll_sums[h] / max(1, tf_diag_token_counts[h]), 6)
             for h in sorted(tf_diag_nll_sums.keys())
         }
+        result["teacher_forced_diagnostic_per_head_top1_accuracy"] = {
+            f"head_{h}": round(tf_diag_correct_counts[h] / max(1, tf_diag_token_counts[h]), 6)
+            for h in sorted(tf_diag_correct_counts.keys())
+        }
+        if num_heads > 1:
+            tf_future_accs = [
+                tf_diag_correct_counts[h] / max(1, tf_diag_token_counts[h])
+                for h in range(2, num_heads + 1)
+                if h in tf_diag_correct_counts
+            ]
+            if tf_future_accs:
+                result["teacher_forced_diagnostic_mean_future_top1_accuracy"] = round(
+                    sum(tf_future_accs) / len(tf_future_accs), 6
+                )
     return result
 
 

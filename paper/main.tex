@@ -1,0 +1,237 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{enumitem}
+\setlist{itemsep=1.5pt, topsep=2.5pt, parsep=0pt, leftmargin=1.4em}
+
+\setlength{\textfloatsep}{7pt plus 1.5pt minus 1.5pt}
+\setlength{\dbltextfloatsep}{7pt plus 1.5pt minus 1.5pt}
+\setlength{\floatsep}{6pt plus 1.5pt minus 1.5pt}
+\setlength{\dblfloatsep}{6pt plus 1.5pt minus 1.5pt}
+\setlength{\abovecaptionskip}{3pt}
+\setlength{\belowcaptionskip}{0pt}
+\renewcommand{\dbltopfraction}{0.88}
+\renewcommand{\topfraction}{0.88}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\dblfloatpagefraction}{0.80}
+
+\title{Causal Sequential Multi-Token Prediction (\texttt{Seq-MTP}) on SmolLM2-135M: Controlled Multi-Seed Study, Parameter-Matched Ablations, and Exposure-Bias Analysis}
+
+\author{%
+\IEEEauthorblockN{%
+Mohamed Adel Abdelal (20100337),
+Mohamed Abdelmegeed Mohamed (20100221),\\
+Eslam Ali Abouelwafa (20100419),
+Hessein Ahmed Nassar (22100597)%
+}%
+\IEEEauthorblockA{Selected Topics in AI (AIE417), Faculty of Computer Science \& Engineering, Alamein International University\\
+Final Project Report (Phase 2) --- Repository: \texttt{phase-2} Branch}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Multi-Token Prediction (MTP) augments a causal language model trunk with $k \ge 2$ output heads forecasting $(x_{t+1}, \dots, x_{t+k})$. Standard parallel MTP suffers from multi-modal feature uncertainty and trunk capacity contention at small scale. We conduct a controlled 3-seed (\texttt{42, 123, 456}) study on \texttt{SmolLM2-135M} and locked \texttt{WikiText-103-raw-v1} splits under a matched 800-step (6.55M-token, single-pass) budget comparing \texttt{Base NTP} ($k=1$), \texttt{Standard MTP} ($k=4$), and our proposed Causal Sequential MTP (\texttt{Seq-MTP}, $k=4$), which fuses $h_t^{(i-1)}$ with $\text{Emb}(x_{t+i-1})$ through the exact same residual block. Across three seeds, \texttt{Seq-MTP} recovers $-0.91$ Head-1 test perplexity over Standard MTP ($17.48 \to 16.57$, closing $90.2\%$ of the gap to Base NTP at $16.47$) and raises greedy self-speculative acceptance length $\tau$ from $1.288 \pm 0.006$ to $1.467 \pm 0.031$ ($+62.1\%$ more accepted draft tokens; $1.48\times$ speedup; $100\%$ exact greedy parity). Two parameter-controlled ablations prove mechanism outweighs capacity: zeroing $\text{Emb}(x_{t+i-1})$ at identical parameters (\texttt{No-Cond}, $+3.99$M) drops $\tau$ from $1.501$ to $1.371$, whereas sharing one recurrent stage across $i=2\dots 4$ (\texttt{Weight-Tied}, $+1.33$M---$664{,}704$ fewer than Standard MTP) achieves the highest $\tau = 1.535$ and lowest MTP test perplexity ($16.57$). We further quantify the exposure-bias trade-off ($23.26\%$ teacher-forced vs.\ $10.56\%$ free-running ground-truth future Top-1) explaining why causal conditioning boosts self-consistent drafting.
+\end{abstract}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.66\textwidth]{../results/phase1/figures/fig0_architecture_pipeline.pdf}
+\caption{(a)~Standard Parallel MTP vs.\ Causal Sequential MTP (\texttt{Seq-MTP}, fusing $h_t^{(i-1)}$ with $\text{Emb}(x_{t+i-1})$ before the identical \texttt{MTPResidualBlock}). (b)~Shifted targets and valid-position masking on an $L=8$ padded sequence (tail and padded pairs map to \texttt{-100} with exact zero loss and gradient).}
+\label{fig:arch}
+\end{figure*}
+
+\section{Introduction}
+Autoregressive language models trained via Next-Token Prediction (NTP) optimize $P(x_{t+1} \mid x_{\le t})$ exclusively. Multi-Token Prediction (MTP)~\cite{gloeckle2024mtp,stern2018blockwise,qi2020prophetnet} attaches $k$ output heads to a shared causal Transformer trunk to jointly predict $(x_{t+1}, \dots, x_{t+k})$, providing auxiliary supervision and KV-cache-free self-speculative drafting~\cite{cai2024medusa,leviathan2023speculative,chen2023speculative} with lossless greedy verification.
+
+In Phase~1 on \texttt{SmolLM2-135M}~\cite{allal2025smollm2} and \texttt{WikiText-103-raw-v1}~\cite{merity2017pointer}, Standard Parallel MTP ($k=4$) exhibited two empirical bottlenecks: a $+1.01$ Head-1 test perplexity penalty versus Base NTP ($17.48$ vs.\ $16.47$) from small-scale trunk contention ($d=576$), and an $82\%$ relative Top-1 accuracy collapse from Head~1 ($44.61\%$) to Head~4 ($7.93\%$) due to multi-modal uncertainty when predicting $x_{t+2\dots t+4}$ without intermediate token conditioning~\cite{li2024eagle,deepseek2024v3}.
+
+We introduce and rigorously evaluate \textbf{Causal Sequential MTP (\texttt{Seq-MTP})}, chaining depth $i \in \{2,3,4\}$ by fusing $h_t^{(i-1)}$ with $\text{Emb}(x_{t+i-1})$ before applying the \emph{exact same} \texttt{MTPResidualBlock} as Standard MTP. Our contributions are:
+\begin{enumerate}
+    \item \textbf{Verified Three-Model Suite:} PyTorch implementations of \texttt{Base NTP}, \texttt{Standard MTP}, and \texttt{Seq-MTP} (\texttt{full}, \texttt{no\_cond}, \texttt{tied}) with checkpointed sequential head loss ($\le 6{,}116$~MB reserved VRAM) and 30/30 \texttt{pytest} invariants.
+    \item \textbf{Anti-Leakage 3-Seed Benchmark:} Zero-leakage free-running evaluation and \texttt{DynamicCache.crop()} self-speculative decoding across Seeds \texttt{42, 123, 456} with verified $100\%$ exact greedy parity.
+    \item \textbf{Controlled Ablations \& Exposure-Bias Analysis:} Parameter-matched (\texttt{No-Cond}) and smaller-budget (\texttt{Weight-Tied}) ablations isolating causal conditioning from parameter count while quantifying the exposure-bias vs.\ self-consistency trade-off.
+\end{enumerate}
+
+\section{Related Work}
+\textbf{Parallel Multi-Token Prediction.} Stern et al.~\cite{stern2018blockwise} pioneered blockwise parallel decoding with multiple feed-forward heads for greedy verification. ProphetNet~\cite{qi2020prophetnet} introduced $n$-stream self-attention to predict $n$ future tokens during sequence-to-sequence pre-training. Gloeckle et al.~\cite{gloeckle2024mtp} scaled parallel $k$-head MTP to decoder-only LLMs up to 13B parameters with shared unembeddings and memory-safe sequential head checkpointing, demonstrating strong coding gains at 7B--13B scale alongside mild degradation at smaller scales. Medusa~\cite{cai2024medusa} attaches lightweight residual MLP heads atop a frozen or fine-tuned trunk for tree-based speculative verification without a separate draft model.
+
+\textbf{Causal Sequential Drafting \& Speculative Decoding.} Speculative decoding~\cite{leviathan2023speculative,chen2023speculative} guarantees exact target-distribution preservation via draft-and-verify rejection sampling (or exact argmax matching in greedy decoding). Li et al.~\cite{li2024eagle} (EAGLE) demonstrated that parallel heads fail due to \emph{feature uncertainty}: without knowing which token $x_{t+1}$ was selected, $h_t$ encodes a superposition of branching continuations. Conditioning the draft layer on both the previous hidden state and the shifted token embedding $\text{Emb}(x_{t+1})$ resolves this ambiguity. DeepSeek-V3~\cite{deepseek2024v3} extended this insight to pre-training by chaining MTP modules sequentially along prediction depth via linear fusion of normalized hidden states and shared token embeddings. Our \texttt{Seq-MTP} adapts DeepSeek-V3/EAGLE's causal fusion directly onto \texttt{SmolLM2-135M}~\cite{allal2025smollm2} while keeping the residual block architecture strictly locked to Standard MTP so controlled ablations can cleanly separate mechanism from parameter count.
+
+\section{Method}
+All models share the exact pretrained \texttt{SmolLM2-135M}~\cite{allal2025smollm2} causal Transformer trunk ($30$ Llama layers, $d=576$, GQA, RoPE, SwiGLU, $V=49{,}152$, weight-tied input embedding $E$ and unembedding $W_U$, $134{,}515{,}008$ deduplicated parameters). Let $h = f_\theta(x_{0:L-1}) \in \mathbb{R}^{B \times L \times d}$ denote \texttt{last\_hidden\_state}, which already incorporates the backbone's final \texttt{RMSNorm}.
+
+\subsection{Base NTP (\texorpdfstring{$k=1$}{k=1}) with No Double-Norm Parity}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.66\textwidth]{../results/phase2/figures/fig1_multiseed_comparison.pdf}
+\caption{Controlled 3-seed comparison (Seeds 42, 123, 456; mean $\pm$ sample std): (a)~Head-1 Test PPL (\texttt{Seq-MTP} recovers $-0.91$ PPL, closing $90.2\%$ of Standard MTP's gap vs.\ Base NTP); (b)~Self-speculative $\tau$ ($+62.1\%$ more accepted draft tokens per step at $100\%$ exact greedy parity).}
+\label{fig:multiseed}
+\end{figure*}
+Head~1 feeds $h_t$ directly into the shared tied unembedding matrix $W_U$:
+\begin{equation}
+z_t^{(1)} = W_U h_t, \qquad \mathcal{L}_{\text{NTP}} = \mathcal{L}_1.
+\end{equation}
+Avoiding any redundant normalization layer on Head~1 guarantees exact initialization parity with Hugging Face's \texttt{AutoModelForCausalLM} ($<10^{-6}$ logit diff) and ensures every model starts from the exact same Step-0 validation perplexity ($21.9479$).
+
+\subsection{Standard Parallel MTP (\texorpdfstring{$k=4$}{k=4}) \& Checkpointed Head Loss}
+Following Gloeckle et al.~\cite{gloeckle2024mtp} and Medusa~\cite{cai2024medusa}, Standard Parallel MTP keeps Head~1 unchanged ($h_t^{(1)}=h_t$) and attaches three independent position-wise \texttt{MTPResidualBlock} modules for horizons $i \in \{2,3,4\}$ (Fig.~\ref{fig:arch}a, top):
+\begin{align}
+h_t^{(i)} &= \text{RMSNorm}_{\text{out},i}\!\Big(h_t + \nonumber \\
+          &\qquad W_{2,i}\,\text{SiLU}\!\left(W_{1,i}\,\text{RMSNorm}_{\text{in},i}(h_t)\right)\Big),
+\end{align}
+projecting $z_t^{(i)} = W_U h_t^{(i)}$. Each block adds $2d^2 + 2d = 664{,}704$ parameters ($1{,}994{,}112$ total across $i=2\dots 4$, $+1.48\%$ over Base NTP). Logits are cast to \texttt{float32} before cross-entropy over $V=49{,}152$ under valid-position mask $v_{b,t}^{(i)} = m_{b,t} \cdot m_{b,t+i}$:
+\begin{equation}
+\mathcal{L}_i = \frac{\sum_{b,t} v_{b,t}^{(i)}\,\text{CE}(z_{b,t}^{(i)}, x_{b,t+i})}{\max\!\left(1, \sum_{b,t} v_{b,t}^{(i)}\right)}, \qquad \mathcal{L}_{\text{MTP}} = \sum_{i=1}^{4} \tilde{w}_i \mathcal{L}_i,
+\end{equation}
+with normalized geometrically decaying weights $\tilde{w} = [0.5333, 0.2667, 0.1333, 0.0667]$ derived from $w=[1.0, 0.5, 0.25, 0.125]$.
+
+To stay safely inside 8~GB VRAM without sacrificing exact gradients, we never materialize a stacked $[4, B, L, V]$ logit tensor ($\sim 1.61$~GB in \texttt{fp32}). Instead, each head's $W_U$ projection and masked CE computation runs sequentially inside non-reentrant \texttt{torch.utils.checkpoint} (\texttt{use\_reentrant=False}), discarding each 402~MB logit buffer immediately after forward accumulation and recomputing one head at a time during backpropagation~\cite{gloeckle2024mtp}.
+
+\subsection{Causal Sequential MTP (\texttt{Seq-MTP}) \& Controlled Ablations}
+To eliminate multi-modal branching ambiguity across horizons $i \in \{2,3,4\}$, \texttt{Seq-MTP} replaces independent parallel projections with a causal sequential chain (Fig.~\ref{fig:arch}a, bottom). Starting from $h_t^{(1)} = h_t$, each depth $i \in \{2,3,4\}$ applies a \texttt{SeqMTPStage} that fuses the preceding depth's representation $h_t^{(i-1)}$ with the shared token embedding $\text{Emb}(x_{t+i-1})$:
+\begin{align}
+u_t^{(i)} &= W_{\text{proj},i}\Big(\big[\text{RMSNorm}_{h,i}(h_t^{(i-1)}); \nonumber \\
+          &\qquad\qquad\;\; \text{RMSNorm}_{e,i}(\text{Emb}(x_{t+i-1}))\big]\Big), \\
+h_t^{(i)} &= \text{MTPResidualBlock}_i\!\left(u_t^{(i)}\right), \qquad z_t^{(i)} = W_U h_t^{(i)},
+\end{align}
+where $W_{\text{proj},i} \in \mathbb{R}^{d \times 2d}$ (no bias) and $\text{MTPResidualBlock}_i$ is strictly the \emph{exact same} locked module from Standard MTP (with no redundant post-block \texttt{RMSNorm}). Each stage adds $4d^2 + 4d = 1{,}329{,}408$ parameters.
+
+\textbf{Strict Causality \& Cumulative Chain Masking.} Because depth $i$ conditions on intermediate tokens $x_{t+1}, \dots, x_{t+i-1}$, any padded intermediate token invalidates the chain even if $m_{b,t}=m_{b,t+i}=1$. \texttt{Seq-MTP} therefore slices each depth to valid positions $t \in \{0,\dots,L-1-i\}$ and enforces the cumulative mask
+\begin{equation}
+v_{b,t}^{(i)} = \prod_{j=0}^{i} m_{b,t+j},
+\end{equation}
+mapping all tail and invalid positions to \texttt{ignore\_index=-100}. Because $h_t^{(1)}$ depends causally on $x_{\le t}$ and each \texttt{SeqMTPStage} is strictly position-wise, $z_t^{(i)}$ depends exclusively on $(x_{\le t}, x_{t+1:t+i-1})$ and is bit-invariant to $x_{t+i}$ and all subsequent tokens.
+
+\textbf{Three Controlled Modes.} To isolate causal token conditioning from extra parameters and depth, \texttt{SeqMTPModel} implements three modes sharing identical code:
+\begin{itemize}
+    \item \texttt{full} (\textbf{Seq-MTP Full}): Independent stage per depth $i \in \{2,3,4\}$ ($+3{,}988{,}224$ params, $+2.96\%$ vs.\ Base NTP).
+    \item \texttt{no\_cond} (\textbf{Ablation 1 --- Parameter-Matched Control}): Identical module structure and parameter count to \texttt{full} to the exact integer ($138{,}503{,}232$), replacing $\text{Emb}(x_{t+i-1})$ with an all-zero tensor before $\text{RMSNorm}_{e,i}$ so conditioning tokens cannot influence $h_t^{(i)}$.
+    \item \texttt{tied} (\textbf{Ablation 2 --- Weight-Tied Recurrent Control}): Shares \emph{one} \texttt{SeqMTPStage} $(W_{\text{proj}}, \text{MTPResidualBlock})$ recurrently across $i=2,3,4$ ($+1{,}329{,}408$ params, $+0.99\%$ vs.\ Base NTP---$664{,}704$ \emph{fewer} parameters than Standard MTP).
+\end{itemize}
+
+\subsection{Anti-Leakage Evaluation \& Greedy Self-Speculative Decoding}
+Teacher-forced training exposes depth $i$ to ground-truth $x_{t+i-1}$; consequently, teacher-forced Head 2--4 metrics must \emph{never} be compared directly against parallel MTP as a deployment metric (we log them strictly as training diagnostics). We evaluate all MTP models under two zero-leakage protocols:
+\begin{enumerate}
+    \item \textbf{Free-Running (Autoregressive-Draft) Evaluation:} At every position $t$, Head~1 produces $\hat{x}_{t+1} = \arg\max z_t^{(1)}$, and each depth $i \in \{2,3,4\}$ receives the model's own greedy prediction $\hat{x}_{t+i-1} = \arg\max z_t^{(i-1)}$---zero ground-truth tokens beyond $x_{\le t}$ are ever accessed.
+    \item \textbf{Greedy Self-Speculative Decoding ($\tau$):} Given committed prefix length $S$ with cached KV states in a \texttt{transformers} 5.3 \texttt{DynamicCache} and last hidden state $h_{S-1}^{(1)}$, Head~1 yields the verified greedy token $d_1$ while heads $2\dots 4$ draft $(d_2, d_3, d_4)$. One parallel backbone pass evaluates $[d_1, d_2, d_3, d_4]$, yielding target Head-1 greedy predictions $[v_0, v_1, v_2, v_3]$. Letting $n_{\text{spec}} \in \{0,1,2,3\}$ be the longest prefix where $d_{j+2} = v_j$, we commit $a = 1 + n_{\text{spec}} \in \{1,2,3,4\}$ tokens, roll back rejected KV entries via \texttt{cache.crop(S + a)}, and seed the next round with $(h_{S+a-1}^{(1)}, v_{a-1})$ with zero wasted passes. The mean acceptance length satisfies $\tau = \mathbb{E}[a] = 1 + \sum_{d=2}^{4} r_d \in [1.0, 4.0]$, where $r_d$ is the cumulative prefix acceptance rate at depth $d$.
+\end{enumerate}
+
+\section{Experiments}
+\textbf{Locked Dataset \& Splits.} We use \texttt{Salesforce/wikitext} (\texttt{wikitext-103-raw-v1}~\cite{merity2017pointer}, Hub revision \texttt{b08601e0}). Raw lines are segmented into full Wikipedia articles on level-1 headings (\texttt{= Title =}), separated by \texttt{<eos>} (\texttt{id=0}), and packed into contiguous blocks of length $L=512$ (\texttt{results/data\_manifest.json} records SHA-256 hashes for every parquet and packed \texttt{.npy} split):
+\begin{itemize}
+    \item \emph{Train:} 32,000 blocks (16,384,000 tokens from 3,865 seeded articles, \texttt{split\_seed=42}).
+    \item \emph{Official Validation:} 519 blocks (265,728 tokens; all 60 articles untouched; 265,209 valid Head-1 pairs).
+    \item \emph{Official Test:} 589 blocks (301,568 tokens; all 62 articles untouched; 300,979 valid Head-1 pairs).
+\end{itemize}
+
+\textbf{Matched Training Budget \& Hardware.} All 11 runs (5 variants, Seeds \texttt{42, 123, 456}) share identical hyperparameters: 800 optimizer steps, \texttt{micro\_batch\_size=4}, \texttt{grad\_accum\_steps=4} (effective batch 16 = 8,192 tok/step $\implies$ 6.55M single-pass tokens), AdamW ($\beta_1=0.9, \beta_2=0.95$, WD 0.01 excluding 1D norms/biases, clip 1.0), \texttt{backbone\_lr}=$5\times 10^{-5}$, \texttt{head\_lr}=$2\times 10^{-4}$, 50-step warmup, cosine decay to $0.1\times$, \texttt{num\_workers=0}, and \texttt{bf16} on an RTX 5070 Laptop GPU (8,124~MB VRAM, CUDA 12.8, PyTorch 2.11.0, \texttt{transformers} 5.3.0; peak reserved VRAM $<6{,}500$~MB, T4-feasible). Speculative decoding uses 10 evenly spaced official \texttt{WikiText-103} test blocks (prompt 128, 64 new tokens = 640 tokens) in \texttt{fp32} for bit-exact parity.
+
+\textbf{Automated Verification Suite (\texttt{30/30 pytest PASSED}).} Table~\ref{tab:tests} summarizes our unit test suite (\texttt{tests/test\_base\_ntp.py}, \texttt{test\_mtp.py}, \texttt{test\_improved\_mtp.py}), verifying every causal, masking, gradient, parameter, and decoding invariant prior to GPU training.
+
+\begin{table}[t]
+\centering
+\caption{Automated Verification Suite Summary (\texttt{30/30 pytest PASSED})}
+\label{tab:tests}
+\resizebox{\columnwidth}{!}{
+\begin{tabular}{ll}
+\toprule
+\textbf{Property Verified} & \textbf{Automated Assertion (\texttt{pytest -v})} \\
+\midrule
+Zero Future Leakage & Perturbing $x_{t+i}$ leaves $z_t^{(i)}$ bit-identical (all 3 modes); \\
+\& Conditioning Check & perturbing $x_{t+i-1}$ changes \texttt{full}/\texttt{tied}, zero diff on \texttt{no\_cond} \\
+Free-Running Isolation & Perturbing $x_{t+1:}$ leaves all free-running heads $1\dots 4$ bit-identical \\
+Cumulative Masking & Tail + right/internal pads ($v=\prod_{j=0}^i m_{t+j}$) $\implies \Delta\mathcal{L}=0, \nabla=0$ \\
+Grad Flow \& Ckpt Parity & Finite grads + \texttt{use\_reentrant=False} matches plain ($<10^{-6}$) \\
+Zero-Weight Parity & \texttt{SeqMTP}/\texttt{StdMTP}($w=[1,0,0,0]$) == \texttt{BaseNTP} logits \& grads \\
+Exact Param Control & \texttt{params(no\_cond)==params(full)}; \texttt{params(tied)<params(std)} \\
+Speculative Parity & \texttt{DynamicCache.crop()} matches Head-1 greedy 100\% ($\tau \in [1,4]$) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Results}
+\input{tables/tab_main_3model}
+
+Table~\ref{tab:main_3model} and Figs.~\ref{fig:multiseed} and~\ref{fig:curves_compute} present the controlled 3-seed comparison across \texttt{Base NTP}, \texttt{Standard MTP}, and \texttt{Seq-MTP (Full)}. Every run starts from identical Step-0 validation PPL ($21.9479$) and exhibits remarkably low multi-seed variance on language modeling metrics ($\sigma_{\text{PPL}} \le 0.005$ across all three families).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.72\textwidth]{../results/phase2/figures/fig4_val_curves_and_compute.pdf}
+\caption{(a)~Validation Head-1 PPL learning curves (3-seed mean $\pm$ std, steps 0--800). (b)~Peak GPU VRAM stays well below the 6,500~MB cap via checkpointed sequential head loss. (c)~3-seed training throughput (variance reflects cold vs.\ warm laptop thermal states; Section~\ref{sec:discussion}).}
+\label{fig:curves_compute}
+\end{figure*}
+
+\textbf{Head-1 Quality Recovery ($90.2\%$ of Gap Closed).} Across three seeds, Standard Parallel MTP degrades Head-1 test perplexity by $+1.0085$ relative to Base NTP ($17.483 \pm 0.005$ vs.\ $16.475 \pm 0.004$) and lowers Head-1 Top-1 accuracy by $-0.79$~pp ($44.61\%$ vs.\ $45.41\%$). Replacing parallel heads with \texttt{Seq-MTP} lowers Head-1 test perplexity by \textbf{$-0.9101$} to $16.573 \pm 0.001$---recovering \textbf{$90.24\%$} of Standard MTP's degradation---and restores $+0.69$~pp of Head-1 Top-1 accuracy ($45.30\%$). Fig.~\ref{fig:curves_compute}a confirms that this recovery holds uniformly throughout training from step 100 to step 800. Mechanistically, conditioning depth $i$ on $\text{Emb}(x_{t+i-1})$ allows the auxiliary heads to offload local lexical transition uncertainty onto the conditioning token rather than forcing the compact $d=576$ trunk to encode smeared multi-step distributions.
+
+\textbf{Self-Speculative Decoding Acceleration ($+62.1\%$ More Draft Tokens, $100\%$ Parity).} On the 10-prompt $\times$ 64-token official \texttt{WikiText-103} test suite, \texttt{Seq-MTP (Full)} increases mean acceptance length $\tau$ from $1.288 \pm 0.006$ (Standard MTP) to \textbf{$1.467 \pm 0.031$} ($+0.179$ tokens/verify step, corresponding to \textbf{$+62.1\%$} more accepted draft tokens beyond Head~1: $0.467$ vs.\ $0.288$). Every single one of the 8 evaluated MTP checkpoints achieved $100.0\%$ prompt-level and token-level greedy parity against standard autoregressive Head-1 decoding. Measured wall-clock decoding speedup rises from $1.33\times$ (Standard MTP) to \textbf{$1.48\times$} (\texttt{Seq-MTP Full}, peaking at $1.60\times$ on Seed~42).
+
+\textbf{Compute \& Memory Footprint.} Thanks to non-reentrant head-loss checkpointing, peak allocated VRAM increases by only $+76$~MB over Standard MTP ($5{,}291$ vs.\ $5{,}215$~MB; reserved $6{,}116$ vs.\ $5{,}714$~MB, strictly below our 6,500~MB ceiling). Mean pure training wall-clock time is $21.75 \pm 0.43$~min for \texttt{Seq-MTP} versus $20.02 \pm 4.00$~min for Standard MTP ($+8.6\%$ mean overhead) and $16.05 \pm 3.26$~min for Base NTP.
+
+\section{Ablations}
+\input{tables/tab_ablations}
+\input{tables/tab_per_head_detail}
+
+To determine whether \texttt{Seq-MTP}'s gains stem from causal token conditioning or simply from adding $+1.99$M extra projection parameters over Standard MTP, we run two controlled Seed-42 ablations under the exact same 800-step budget (Tables~\ref{tab:ablations}--\ref{tab:per_head_detail} and Figs.~\ref{fig:ablations}--\ref{fig:horizon}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.52\textwidth]{../results/phase2/figures/fig2_ablation_isolation.pdf}
+\caption{Seed-42 controlled ablations: (a)~exact parameter match (\texttt{No-Cond} = \texttt{Full} = $3.99$M; \texttt{Tied} = $1.33$M $<$ Standard MTP $1.99$M); (b)~Head-1 Test PPL vs.\ Base NTP ($16.47$); (c)~Self-Speculative $\tau$ proving mechanism $>$ parameters (\texttt{Tied} reaches $\tau=1.535$); (d)~Free-running GT future Top-1 illustrating the exposure-bias trade-off.}
+\label{fig:ablations}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.64\textwidth]{../results/phase2/figures/fig3_horizon_and_acceptance.pdf}
+\caption{(a)~Cumulative self-speculative prefix acceptance rates across depths $i=1\dots 4$ (Seed~42): causal conditioning lifts Depth-2 ($24.1\% \to 34.4\%$ / $36.1\%$) and Depth-3 ($4.3\% \to 11.4\%$ / $12.6\%$). (b)~Exposure-bias gap on \texttt{WikiText-103} test blocks (3-seed mean): teacher-forced diagnostics stay flat ($25.1\% \to 22.0\%$), whereas free-running accuracy against human tokens drops $-16.5$~pp at $t+4$.}
+\label{fig:horizon}
+\end{figure*}
+
+\textbf{Ablation 1: Parameter-Matched \texttt{No-Cond} Control ($3{,}988{,}224$ Head Params).} Zeroing out $\text{Emb}(x_{t+i-1})$ while preserving the exact sequential depth and parameter count of \texttt{Seq-MTP (Full)} yields a decisive split:
+\begin{itemize}
+    \item \emph{Partial Head-1 relief from sequential depth:} \texttt{No-Cond} still recovers most of the Head-1 PPL gap ($17.48 \to 16.68$), indicating that routing distant horizons sequentially through a deeper auxiliary MLP buffers the shared trunk from raw multi-step gradient contention—yet it still trails \texttt{Full} by $+0.11$ PPL ($16.68$ vs.\ $16.57$).
+    \item \emph{Sharp collapse in self-speculative $\tau$:} Removing token conditioning drops $\tau$ from $1.5012$ down to $1.3707$ ($-0.1305$, losing $63\%$ of \texttt{Full}'s draft-acceptance gain over Standard MTP), with Depth-2 acceptance falling from $34.4\%$ to $25.2\%$ (nearly back to Standard MTP's $24.1\%$; Fig.~\ref{fig:horizon}a).
+\end{itemize}
+
+\textbf{Ablation 2: \texttt{Weight-Tied} Recurrent Control ($1{,}329{,}408$ Head Params).} Sharing a single \texttt{SeqMTPStage} across depths $i=2,3,4$ uses $664{,}704$ \emph{fewer} auxiliary parameters than Standard MTP ($-33\%$) and $2.66$M fewer than \texttt{Seq-MTP (Full)} ($-67\%$). Remarkably, \texttt{Weight-Tied} matches \texttt{Full}'s Head-1 Test PPL ($16.57$, $-0.91$ vs.\ Standard MTP) and achieves the \textbf{highest self-speculative acceptance length of all five tested models}: \textbf{$\tau = 1.5351$} ($+82.1\%$ more accepted draft tokens than Standard MTP on Seed~42), with cumulative acceptance reaching $36.1\%$ at Depth~2, $12.6\%$ at Depth~3, and $4.8\%$ at Depth~4 (Table~\ref{tab:per_head_detail}).
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Mechanism vs.\ Parameter and Compute Attribution}
+Our two ablations directly resolve the attribution question required for rigorous empirical evaluation:
+\begin{enumerate}
+    \item \textbf{Extra parameters alone do not explain $\tau$:} Holding parameter count identical to the exact integer ($138{,}503{,}232$), removing $\text{Emb}(x_{t+i-1})$ in \texttt{No-Cond} cuts extra draft tokens per step from $0.501$ to $0.371$.
+    \item \textbf{Fewer parameters with causal conditioning win decisively:} \texttt{Weight-Tied} beats Standard MTP on both Head-1 PPL ($16.57$ vs.\ $17.48$) and $\tau$ ($1.535$ vs.\ $1.294$) while using $33\%$ \emph{fewer} auxiliary parameters. Under our 800-step (6.55M-token) compute budget, tying one stage across $i=2,3,4$ triples the effective training signal received by that stage per optimizer step, acting as a strong inductive regularizer for one-step latent transition dynamics $(h_t^{(i-1)}, \text{Emb}(x_{t+i-1})) \mapsto h_t^{(i)}$.
+\end{enumerate}
+
+\subsection{The Exposure-Bias vs.\ Self-Consistency Trade-Off}
+A central scientific finding of our Phase~2 study is the divergence between \emph{free-running ground-truth accuracy} and \emph{self-speculative acceptance length $\tau$} (Tables~\ref{tab:ablations}--\ref{tab:per_head_detail}, Fig.~\ref{fig:horizon}b):
+\begin{itemize}
+    \item Under teacher-forced diagnostics (ground-truth $x_{t+i-1}$), \texttt{Seq-MTP (Full)} achieves $25.07\% / 22.74\% / 21.97\%$ Top-1 accuracy across $t+2 \dots t+4$ (mean $23.26\%$, nearly $2\times$ Standard MTP's $11.90\%$).
+    \item Under free-running evaluation against human ground-truth tokens, however, \texttt{Seq-MTP}'s future Top-1 drops to $17.31\% / 8.93\% / 5.46\%$ (mean $10.56\%$, trailing Standard MTP's $11.90\%$ and \texttt{No-Cond}'s $12.82\%$; a $-16.5$~pp exposure-bias gap at $t+4$).
+\end{itemize}
+Why does \texttt{Seq-MTP} simultaneously score \emph{lower} on free-running ground-truth future accuracy yet \emph{dramatically higher} on self-speculative acceptance $\tau$ ($1.467 / 1.535$ vs.\ $1.288$)? At $\sim 45.3\%$ Head-1 accuracy, the model's greedy choice $\hat{x}_{t+1}$ differs from the human Wikipedia token $x_{t+1}$ on $\sim 54.7\%$ of positions. When Head~1 chooses a plausible alternative continuation $\hat{x}_{t+1} \neq x_{t+1}$, \texttt{Seq-MTP} conditions Depth~2 on $\hat{x}_{t+1}$ and coherently predicts what the \emph{target model itself} will generate after $\hat{x}_{t+1}$—precisely what self-speculative verification rewards! Conversely, \texttt{No-Cond} and Standard MTP ignore $\hat{x}_{t+1}$ and predict the marginal mode of $x_{t+2}$, incurring zero exposure bias on human reference text ($12.82\%$ FR Top-1) at the cost of much lower self-consistency with the model's own generated prefix ($\tau = 1.371 / 1.294$). This highlights why measuring \emph{both} metrics under an anti-leakage protocol is essential.
+
+\subsection{Limitations, Negative Findings \& Engineering Lessons}
+We transparently document four limitations and negative observations encountered during Phase~2:
+\begin{enumerate}
+    \item \textbf{Residual Head-1 PPL Gap ($+0.10$ vs.\ Base NTP):} While \texttt{Seq-MTP} closes $90.2\%$ of Standard MTP's perplexity penalty, it still trails Base NTP by $+0.098$ Test PPL ($16.573$ vs.\ $16.475$) because $\tilde{w}_1 = 0.5333$ still allocates $46.7\%$ of the 800-step gradient budget to auxiliary heads at 135M scale.
+    \item \textbf{Exposure Bias on Off-Policy Future Ground Truth:} Pure teacher-forced training produces a $-12.7$~pp mean gap between teacher-forced ($23.26\%$) and free-running ($10.56\%$) ground-truth future accuracy; scheduled sampling or self-distillation (training heads on Head-1's own predictions) is a natural future extension.
+    \item \textbf{Mixed-Precision Speculative Parity Pitfall:} Initial GPU verification of \texttt{DynamicCache.crop()} under \texttt{bfloat16} autocast revealed $1$-ULP cuBLAS matrix-multiplication tie flips between $1$-token decode and $4$-token parallel verification ($4/5$ exact prompt parity on \texttt{std\_mtp\_seed42}) alongside slower batch-size-1 throughput ($10.3$ vs.\ $11.9$~tok/s) due to per-token autocast dispatch overhead. Switching verification to \texttt{fp32} (\texttt{model.float()}) resolved both issues simultaneously, achieving $100.0\%$ exact greedy parity across all 8 MTP checkpoints at higher decoding speed.
+    \item \textbf{Laptop Thermal Throttling Variance:} Deterministic metrics (PPL, Top-1, VRAM) showed near-zero variance ($\sigma_{\text{PPL}} \le 0.005$, $\sigma_{\text{VRAM}} = 0$~MB), whereas wall-clock time varied between cold Phase~1 runs (Base NTP Seed~42: $12.50$~min) and overnight Phase~2 batches ($16.74$--$18.91$~min, $\pm 3.26$--$4.00$~min std); comparative claims therefore prioritize deterministic $\tau$ and forward-pass reduction.
+\end{enumerate}
+
+\section{Conclusion}
+We presented a reproducible 3-seed study of MTP on \texttt{SmolLM2-135M} under matched compute, data, and VRAM budgets. Replacing parallel heads with \texttt{Seq-MTP} recovers $90.2\%$ of the Head-1 test perplexity gap ($17.48 \to 16.57$) and boosts accepted self-speculative draft tokens by $+62.1\%$ ($\tau: 1.288 \to 1.467$, $1.48\times$ speedup, $100\%$ exact greedy parity) at $6{,}116$~MB peak reserved VRAM. Controlled ablations confirm that causal conditioning---not parameter count---drives these gains, with \texttt{Weight-Tied} achieving the best overall balance ($\tau = 1.535$, PPL $16.57$) using $33\%$ fewer auxiliary parameters than Standard MTP.
+
+\textbf{Attribution \& AI Disclosure.} \texttt{SmolLM2-135M} and \texttt{WikiText-103-raw-v1} are reused via PyTorch/HF; all MTP modules, masking losses, evaluators, decoders, 30 tests, plots, and demo were implemented from scratch~\cite{gloeckle2024mtp,deepseek2024v3,li2024eagle,cai2024medusa,leviathan2023speculative}. Google Antigravity assisted with scaffolding, tests, plots, and LaTeX; all decisions were team-approved and every metric comes programmatically from GPU logs (\texttt{docs/AI\_DISCLOSURE.md}).
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}

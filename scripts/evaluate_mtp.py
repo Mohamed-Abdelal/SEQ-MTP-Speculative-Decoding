@@ -51,7 +51,7 @@ def main() -> None:
         type=str,
         default="fp32",
         choices=["fp32", "bf16", "auto"],
-        help="Precision for self-speculative decoding benchmark (fp32 guarantees 100% exact parity).",
+        help="Precision for self-speculative decoding benchmark (fp32 guarantees 100%% exact parity).",
     )
     parser.add_argument("--skip_spec", action="store_true", help="Skip self-speculative decoding benchmark.")
     args = parser.parse_args()
