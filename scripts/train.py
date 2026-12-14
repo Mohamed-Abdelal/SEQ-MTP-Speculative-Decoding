@@ -13,6 +13,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.data.wikitext103 import build_dataloaders
 from src.models.base_ntp import BaseNTPModel
+from src.models.improved_mtp import SeqMTPModel
 from src.models.standard_mtp import StandardMTPModel
 from src.training.trainer import Trainer
 from src.utils.reproducibility import load_yaml, save_json, set_seed
@@ -34,6 +35,16 @@ def build_model_from_config(cfg: Dict[str, Any]):
             loss_weights=model_cfg.get("loss_weights", [1.0, 0.5, 0.25, 0.125]),
             normalize_weights=bool(model_cfg.get("normalize_weights", True)),
             checkpoint_head_loss=bool(model_cfg.get("checkpoint_head_loss", True)),
+            local_model_dir=local_model_dir,
+        )
+    if model_type in ("seq_mtp", "improved_mtp"):
+        return SeqMTPModel(
+            pretrained_name=pretrained_name,
+            num_heads=int(model_cfg.get("num_heads", 4)),
+            loss_weights=model_cfg.get("loss_weights", [1.0, 0.5, 0.25, 0.125]),
+            normalize_weights=bool(model_cfg.get("normalize_weights", True)),
+            checkpoint_head_loss=bool(model_cfg.get("checkpoint_head_loss", True)),
+            mode=str(model_cfg.get("mode", "full")),
             local_model_dir=local_model_dir,
         )
     raise ValueError(f"Unknown model type: {model_type!r}")

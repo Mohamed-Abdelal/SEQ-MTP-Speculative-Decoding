@@ -1,0 +1,166 @@
+{
+  "config_path": "configs/improved_mtp.yaml",
+  "checkpoint_path": "checkpoints\\phase2\\seq_mtp_seed42\\best.pt",
+  "checkpoint_step": 800,
+  "seed": 42,
+  "model_config": {
+    "type": "seq_mtp",
+    "mode": "full",
+    "pretrained_name": "HuggingFaceTB/SmolLM2-135M",
+    "local_model_dir": "data/pretrained/SmolLM2-135M",
+    "tie_word_embeddings": true,
+    "num_heads": 4,
+    "loss_weights": [
+      1.0,
+      0.5,
+      0.25,
+      0.125
+    ],
+    "normalize_weights": true,
+    "checkpoint_head_loss": true
+  },
+  "parameters": {
+    "total": 138503232,
+    "trainable": 138503232,
+    "backbone_total": 134515008,
+    "mtp_head_total": 3988224,
+    "overhead_pct_vs_base": 2.9649
+  },
+  "environment": {
+    "timestamp_utc": "2026-12-13T21:43:44.898532+00:00",
+    "python_version": "3.14.3",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "torch_version": "2.11.0+cu128",
+    "cuda_version": "12.8",
+    "transformers_version": "5.3.0",
+    "numpy_version": "2.4.2",
+    "cuda_available": true,
+    "git_commit": "cba9abfee448e2e9bb93ac8cce50070ab132feb7",
+    "gpu": {
+      "name": "NVIDIA GeForce RTX 5070 Laptop GPU",
+      "total_memory_mb": 8123.75,
+      "compute_capability": "12.0",
+      "multi_processor_count": 36,
+      "bf16_supported": true
+    }
+  },
+  "eval_amp_dtype": "torch.bfloat16",
+  "free_running_validation": {
+    "evaluation_mode": "free_running_zero_leakage",
+    "loss": 2.849173,
+    "perplexity": 17.2735,
+    "top1_accuracy": 0.447085,
+    "valid_tokens": 265209,
+    "eval_time_sec": 44.794,
+    "free_running_per_head_loss": {
+      "head_1": 2.849173,
+      "head_2": 6.41338,
+      "head_3": 8.301916,
+      "head_4": 9.448822
+    },
+    "free_running_per_head_ppl": {
+      "head_1": 17.2735,
+      "head_2": 609.9516,
+      "head_3": 4031.5889,
+      "head_4": 12693.2046
+    },
+    "free_running_per_head_top1_accuracy": {
+      "head_1": 0.447085,
+      "head_2": 0.173845,
+      "head_3": 0.088435,
+      "head_4": 0.053108
+    },
+    "free_running_per_head_valid_tokens": {
+      "head_1": 265209,
+      "head_2": 264690,
+      "head_3": 264171,
+      "head_4": 263652
+    },
+    "free_running_mean_future_top1_accuracy": 0.105129,
+    "teacher_forced_diagnostic_per_head_loss": {
+      "head_1": 2.849173,
+      "head_2": 4.957915,
+      "head_3": 5.233189,
+      "head_4": 5.340195
+    },
+    "teacher_forced_diagnostic_per_head_top1_accuracy": {
+      "head_1": 0.447085,
+      "head_2": 0.25415,
+      "head_3": 0.231002,
+      "head_4": 0.221986
+    },
+    "teacher_forced_diagnostic_mean_future_top1_accuracy": 0.235713
+  },
+  "free_running_test": {
+    "evaluation_mode": "free_running_zero_leakage",
+    "loss": 2.8077,
+    "perplexity": 16.5718,
+    "top1_accuracy": 0.453045,
+    "valid_tokens": 300979,
+    "eval_time_sec": 30.447,
+    "free_running_per_head_loss": {
+      "head_1": 2.8077,
+      "head_2": 6.459792,
+      "head_3": 8.347816,
+      "head_4": 9.497732
+    },
+    "free_running_per_head_ppl": {
+      "head_1": 16.5718,
+      "head_2": 638.9281,
+      "head_3": 4220.954,
+      "head_4": 13329.4611
+    },
+    "free_running_per_head_top1_accuracy": {
+      "head_1": 0.453045,
+      "head_2": 0.172426,
+      "head_3": 0.088575,
+      "head_4": 0.053511
+    },
+    "free_running_per_head_valid_tokens": {
+      "head_1": 300979,
+      "head_2": 300390,
+      "head_3": 299801,
+      "head_4": 299212
+    },
+    "free_running_mean_future_top1_accuracy": 0.104837,
+    "teacher_forced_diagnostic_per_head_loss": {
+      "head_1": 2.8077,
+      "head_2": 5.015825,
+      "head_3": 5.283388,
+      "head_4": 5.382584
+    },
+    "teacher_forced_diagnostic_per_head_top1_accuracy": {
+      "head_1": 0.453045,
+      "head_2": 0.249945,
+      "head_3": 0.227244,
+      "head_4": 0.218775
+    },
+    "teacher_forced_diagnostic_mean_future_top1_accuracy": 0.231988
+  },
+  "self_speculative_decoding": {
+    "num_prompts": 10,
+    "prompt_len": 128,
+    "max_new_tokens": 64,
+    "total_tokens_generated": 640,
+    "amp_dtype": "fp32",
+    "mean_acceptance_length_tau": 1.501188,
+    "per_depth_acceptance_rate": {
+      "depth_1": 1.0,
+      "depth_2": 0.344418,
+      "depth_3": 0.114014,
+      "depth_4": 0.042755
+    },
+    "total_verify_steps": 421,
+    "greedy_target_forward_passes": 640,
+    "spec_target_forward_passes": 431,
+    "forward_pass_reduction_ratio": 1.4849,
+    "greedy_elapsed_sec": 39.2894,
+    "spec_elapsed_sec": 24.5824,
+    "greedy_tokens_per_sec": 16.29,
+    "spec_tokens_per_sec": 26.03,
+    "wall_clock_speedup": 1.5983,
+    "exact_parity_prompts": 10,
+    "exact_parity_prompt_rate": 1.0,
+    "exact_parity_token_rate": 1.0
+  }
+}

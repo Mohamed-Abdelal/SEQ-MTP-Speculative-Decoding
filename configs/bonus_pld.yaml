@@ -1,0 +1,28 @@
+# Phase 3 Bonus (+5 Marks) — From-Scratch Prompt Lookup / N-Gram Speculative Decoding
+# Strictly non-MTP: operates exclusively on BaseNTPModel (zero MTP heads, zero HF prompt_lookup flag).
+
+experiment:
+  name: "bonus_prompt_lookup"
+  phase: "phase3_bonus"
+  seed: 42
+  output_json: "results/bonus/bonus_benchmark.json"
+  figures_dir: "results/bonus/figures"
+
+model:
+  base_config: "configs/base_ntp.yaml"
+  checkpoint_path: "checkpoints/phase1/base_ntp_seed42/best.pt"
+  precision: "fp32" # bit-exact matmul parity between 1-token and (gamma+1)-token verification
+
+prompt_lookup:
+  max_ngram_size: 4
+  min_ngram_size: 2
+  gamma: 5 # maximum speculative draft tokens per lookup match
+
+benchmark:
+  test_blocks_path: "data/wikitext103_smollm2/test_blocks.npy"
+  num_prompts_per_suite: 8
+  max_new_tokens: 64
+  warmup_passes: 2
+  suite_a_context_len: 140
+  suite_a_cue_len: 16
+  suite_b_prompt_len: 128
