@@ -1,6 +1,6 @@
-# AIE417 — Multi-Token Prediction (MTP) & Causal Sequential MTP (`Seq-MTP`)
+# Multi-Token Prediction (MTP) & Causal Sequential MTP (`Seq-MTP`)
 
-Controlled multi-seed PyTorch implementation, 30-test verification suite, parameter-controlled ablation study, IEEE research paper, and interactive live 3-model Streamlit demo for **AIE417: Selected Topics in AI** (*Multi-Token Prediction Implementation and Student-Designed Model Improvement*).
+Controlled multi-seed PyTorch implementation, 30-test verification suite, parameter-controlled ablation study, IEEE research paper, and interactive live 3-model Streamlit demo for (*Multi-Token Prediction Implementation and Student-Designed Model Improvement*).
 
 > **Current Milestone — Phase 2 & Optional Bonus (+5 Marks) Complete:**  
 > Matched 3-seed comparison (`42, 123, 456`) of **Base NTP ($k=1$)** vs. **Standard Parallel MTP ($k=4$)** vs. **Causal Sequential MTP (`Seq-MTP`, $k=4$)** plus two Seed-42 controlled ablations (**`No-Cond`** and **`Weight-Tied`**) on **`HuggingFaceTB/SmolLM2-135M`** and locked **`WikiText-103-raw-v1`** splits (`800` optimizer steps / `6,553,600` single-pass tokens, `bf16` on RTX 5070 8 GB — T4-feasible, peak reserved VRAM `<= 6,116 MB`), **PLUS** from-scratch pure-PyTorch **Prompt Lookup / N-Gram Speculative Decoding** on Base NTP (**`4.11×`** extractive speedup, **`2.24×`** overall speedup, `+0.0 MB` extra reserved VRAM, `100%` exact greedy parity).
@@ -181,6 +181,3 @@ python -u scripts/export_latex_tables.py
 ```
 
 ---
-
-## 5. Academic Integrity & Attribution
-See [docs/AI_DISCLOSURE.md](docs/AI_DISCLOSURE.md) for full provenance of reused pretrained assets, literature-adapted PyTorch modules, original engineering scripts, and AI-assisted development disclosure. All tables, plots, and numbers in `paper/main.pdf` are generated programmatically from saved GPU logs with zero fabricated values.
