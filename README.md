@@ -5,15 +5,6 @@ Controlled multi-seed PyTorch implementation, 30-test verification suite, parame
 > **Current Milestone — Phase 2 & Optional Bonus (+5 Marks) Complete:**  
 > Matched 3-seed comparison (`42, 123, 456`) of **Base NTP ($k=1$)** vs. **Standard Parallel MTP ($k=4$)** vs. **Causal Sequential MTP (`Seq-MTP`, $k=4$)** plus two Seed-42 controlled ablations (**`No-Cond`** and **`Weight-Tied`**) on **`HuggingFaceTB/SmolLM2-135M`** and locked **`WikiText-103-raw-v1`** splits (`800` optimizer steps / `6,553,600` single-pass tokens, `bf16` on RTX 5070 8 GB — T4-feasible, peak reserved VRAM `<= 6,116 MB`), **PLUS** from-scratch pure-PyTorch **Prompt Lookup / N-Gram Speculative Decoding** on Base NTP (**`4.11×`** extractive speedup, **`2.24×`** overall speedup, `+0.0 MB` extra reserved VRAM, `100%` exact greedy parity).
 
-### Project Team (AIE417 — Alamein International University)
-
-| Team Member | Student ID |
-| :--- | :---: |
-| **Mohamed Adel Abdelal** | `20100337` |
-| **Mohamed Abdelmegeed Mohamed** | `20100221` |
-| **Eslam Ali Abouelwafa** | `20100419` |
-| **Hessein Ahmed Nassar** | `22100597` |
-
 ---
 
 ## 1. Headline Phase 2 Results (`results/phase2/final_summary.json`)
